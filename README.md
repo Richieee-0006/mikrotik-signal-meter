@@ -22,7 +22,15 @@ Zero-dependency Python web dashboard for live Wi-Fi signal alignment and monitor
 
 ## Quick Start
 
-### 1. Using `config.json`
+### 1. Zero-config launch (configure in UI)
+
+```bash
+python3 app.py
+```
+
+Open `http://127.0.0.1:8765` in your browser — the connection settings dialog opens automatically (or click **Nastavení** anytime to change router IP, credentials, interface, stack, or TLS, and optionally save to `config.json`).
+
+### 2. Using `config.json`
 
 ```bash
 cp config.example.json config.json
@@ -30,7 +38,7 @@ cp config.example.json config.json
 python3 app.py
 ```
 
-### 2. Using CLI flags or environment variables
+### 3. Using CLI flags or environment variables
 
 ```bash
 python3 app.py --host 192.168.88.1 --user admin --password ""

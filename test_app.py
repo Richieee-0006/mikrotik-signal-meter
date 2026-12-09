@@ -1,13 +1,19 @@
+import http.client
+from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 
 from app import (
+    RouterOSClient,
     _validate_iface_name,
     encode_len,
     legacy_md5_response,
     load_config,
+    make_handler,
     merge_registration_fallback,
     parse_monitor,
     parse_scan,
@@ -131,6 +137,98 @@ class SignalMeterTests(unittest.TestCase):
             _validate_iface_name("wlan1\n/quit")
         with self.assertRaises(ValueError):
             _validate_iface_name("")
+
+    def test_config_api_roundtrip_save_and_csrf_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            client = RouterOSClient(host="", port=8728, user="admin", password="")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(client, config_path=cfg_path))
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+
+                # Unconfigured state
+                conn.request("GET", "/api/config")
+                resp = conn.getresponse()
+                data = json.loads(resp.read())
+                self.assertEqual(resp.status, 200)
+                self.assertFalse(data["config"]["configured"])
+                self.assertNotIn("password", data["config"])
+
+                conn.request("GET", "/api/signal")
+                resp = conn.getresponse()
+                sig_data = json.loads(resp.read())
+                self.assertEqual(resp.status, 400)
+                self.assertTrue(sig_data["unconfigured"])
+
+                # Cross-origin POST rejected
+                conn.request(
+                    "POST",
+                    "/api/config",
+                    body=json.dumps({"host": "192.168.88.1", "user": "admin"}),
+                    headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                )
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 403)
+
+                # Save config via UI API
+                conn.request(
+                    "POST",
+                    "/api/config",
+                    body=json.dumps({
+                        "host": "192.168.88.1",
+                        "api_port": 8729,
+                        "user": "meter",
+                        "password": "secret",
+                        "iface": "wifi1",
+                        "backend": "wifi",
+                        "tls": True,
+                        "tls_verify": False,
+                        "save": True,
+                    }),
+                    headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+                )
+                resp = conn.getresponse()
+                res = json.loads(resp.read())
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["saved"])
+                self.assertTrue(res["config"]["has_password"])
+                self.assertNotIn("password", res["config"])
+                self.assertTrue(cfg_path.exists())
+                self.assertEqual(os.stat(cfg_path).st_mode & 0o777, 0o600)
+
+                # Update host without sending password keeps existing password
+                conn.request(
+                    "POST",
+                    "/api/config",
+                    body=json.dumps({"host": "10.0.0.1", "api_port": 8728, "user": "meter"}),
+                    headers={"Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                res2 = json.loads(resp.read())
+                self.assertEqual(resp.status, 200)
+                self.assertTrue(res2["config"]["has_password"])
+                self.assertEqual(client.password, "secret")
+
+                # Clear password explicitly
+                conn.request(
+                    "POST",
+                    "/api/config",
+                    body=json.dumps({"host": "10.0.0.1", "api_port": 8728, "user": "meter", "clear_password": True}),
+                    headers={"Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                res3 = json.loads(resp.read())
+                self.assertEqual(resp.status, 200)
+                self.assertFalse(res3["config"]["has_password"])
+                self.assertEqual(client.password, "")
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":
