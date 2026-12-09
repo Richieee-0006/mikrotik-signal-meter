@@ -1,0 +1,14 @@
+{
+  "host": "192.168.88.1",
+  "api_port": 8728,
+  "user": "admin",
+  "password": "",
+  "iface": "auto",
+  "backend": "auto",
+  "tls": false,
+  "tls_verify": true,
+  "http_host": "127.0.0.1",
+  "http_port": 8765,
+  "scan_duration": 2,
+  "timeout": 5.0
+}

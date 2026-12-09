@@ -1,0 +1,1022 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MikroTik Signal Meter</title>
+  <style>
+    :root {
+      --bg: #0d1014;
+      --surface: #14181f;
+      --surface-raised: #1a2029;
+      --border: rgba(230, 237, 243, 0.08);
+      --text: #eef2f6;
+      --text-2: #a5b0be;
+      --text-3: #6c7787;
+      --accent: #38bdf8;
+      --good: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: Inter, system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .app {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      gap: 20px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--text-3);
+      flex-shrink: 0;
+    }
+    .dot.live { background: var(--good); }
+    .dot.err { background: var(--bad); }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .sub {
+      color: var(--text-2);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button, select {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-raised);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover, select:hover { border-color: rgba(230, 237, 243, 0.2); }
+    button:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    button.primary {
+      background: #eef2f6;
+      color: #0d1014;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    button.primary:hover { background: #dce3eb; }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    button:disabled { opacity: 0.5; cursor: wait; }
+
+    .grid-top {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+    }
+
+    @media (max-width: 860px) {
+      .grid-top { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    .card-title {
+      margin: 0 0 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .gauge-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    svg.gauge {
+      width: 260px;
+      height: 156px;
+      overflow: visible;
+    }
+
+    .rssi-big {
+      margin-top: -18px;
+      font-family: var(--mono);
+      font-size: 40px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .quality-badge {
+      margin-top: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+
+    .stats-row {
+      width: 100%;
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--text-3);
+    }
+
+    .stat-val {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chains {
+      width: 100%;
+      margin-top: 16px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .chain-row {
+      display: grid;
+      grid-template-columns: 44px 1fr 56px;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .bar-track {
+      height: 8px;
+      border-radius: 4px;
+      background: var(--surface-raised);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 4px;
+      background: var(--accent);
+      transition: width 160ms linear;
+    }
+
+    .chart-box {
+      position: relative;
+      height: 224px;
+      width: 100%;
+    }
+
+    canvas#history {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .metrics-grid {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 680px) {
+      .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .kv-label {
+      font-size: 12px;
+      color: var(--text-3);
+    }
+
+    .kv-val {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    th {
+      text-align: left;
+      color: var(--text-3);
+      font-weight: 500;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    tr.connected-ap td:first-child { color: var(--good); font-weight: 600; }
+
+    .error-banner {
+      display: none;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background: rgba(248, 113, 113, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca;
+      font-size: 13px;
+    }
+    .error-banner.show { display: block; }
+
+    .num-right { text-align: right; }
+
+    .measure-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button.btn-sm {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+
+    .measure-section {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: 240px;
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .table-wrapper:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .measure-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      --label-2: "RSSI";
+      --label-3: "CH0 / CH1";
+      --label-4: "SNR";
+      --label-5: "TX / RX CCQ";
+      --label-6: "Rate";
+    }
+
+    .measure-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--surface-raised);
+    }
+
+    .measure-table th {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-3);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .measure-table tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      color: var(--text-2);
+      font-weight: 500;
+      text-align: left;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .measure-table tbody td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .measure-table tbody tr:last-child th,
+    .measure-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    @container (width < 480px) {
+      .measure-table,
+      .measure-table thead,
+      .measure-table tbody,
+      .measure-table tr,
+      .measure-table th,
+      .measure-table td {
+        display: block;
+      }
+
+      .measure-table thead {
+        display: none;
+      }
+
+      .measure-table tbody tr {
+        margin-block-end: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .measure-table tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--surface-raised);
+        color: var(--text);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .measure-table tbody td {
+        text-align: left;
+        border-bottom: none;
+        padding: 4px 12px;
+      }
+
+      .measure-table tbody td:nth-child(2)::before { content: var(--label-2) ": "; color: var(--text-3); }
+      .measure-table tbody td:nth-child(3)::before { content: var(--label-3) ": "; color: var(--text-3); }
+      .measure-table tbody td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--text-3); }
+      .measure-table tbody td:nth-child(5)::before { content: var(--label-5) ": "; color: var(--text-3); }
+      .measure-table tbody td:nth-child(6)::before { content: var(--label-6) ": "; color: var(--text-3); }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="brand">
+        <span id="statusDot" class="dot" aria-hidden="true"></span>
+        <div>
+          <h1>MikroTik Signal Meter</h1>
+          <div id="connSub" class="sub" aria-live="polite">Připojuji k MikroTiku…</div>
+        </div>
+      </div>
+      <div class="controls">
+        <label for="ifaceSelect" class="sub" id="ifaceLabel" hidden>Rozhraní</label>
+        <select id="ifaceSelect" aria-label="Bezdrátové rozhraní" hidden>
+          <option value="auto">auto</option>
+        </select>
+        <label for="rateSelect" class="sub">Interval</label>
+        <select id="rateSelect" aria-label="Interval měření">
+          <option value="250">250 ms</option>
+          <option value="500" selected>500 ms</option>
+          <option value="1000">1 s</option>
+        </select>
+        <button id="beepBtn" type="button" aria-pressed="false">Zvuk: Vyp</button>
+        <button id="pauseBtn" type="button" aria-pressed="false">Pauza</button>
+        <button id="resetBtn" type="button">Vynulovat</button>
+        <button id="scanBtn" class="primary" type="button">Skenovat AP</button>
+      </div>
+    </header>
+
+    <div id="errorBox" class="error-banner" role="alert"></div>
+
+    <section class="grid-top">
+      <div class="card gauge-wrap">
+        <h2 class="card-title" style="width:100%">
+          <span>Aktuální signál (RSSI)</span>
+          <span id="snrPill" class="sub">SNR —</span>
+        </h2>
+        <svg class="gauge" viewBox="0 0 260 150" aria-label="Ukazatel síly signálu">
+          <path d="M 24 132 A 106 106 0 0 1 236 132" fill="none" stroke="#1f2630" stroke-width="18" stroke-linecap="round" />
+          <path id="gaugeArc" d="M 24 132 A 106 106 0 0 1 236 132" fill="none" stroke="#38bdf8" stroke-width="18" stroke-linecap="round" stroke-dasharray="333" stroke-dashoffset="333" />
+          <text x="16" y="148" fill="#6c7787" font-size="11" font-family="monospace">-90</text>
+          <text x="118" y="16" fill="#6c7787" font-size="11" font-family="monospace">-55</text>
+          <text x="220" y="148" fill="#6c7787" font-size="11" font-family="monospace">-20</text>
+        </svg>
+        <div id="rssiValue" class="rssi-big">-- dBm</div>
+        <div id="qualityBadge" class="quality-badge">Čekám na data</div>
+
+        <div class="chains">
+          <div class="chain-row">
+            <span>CH0</span>
+            <div class="bar-track"><div id="ch0Bar" class="bar-fill"></div></div>
+            <span id="ch0Val" class="num-right">-- dBm</span>
+          </div>
+          <div class="chain-row">
+            <span>CH1</span>
+            <div class="bar-track"><div id="ch1Bar" class="bar-fill"></div></div>
+            <span id="ch1Val" class="num-right">-- dBm</span>
+          </div>
+          <div class="chain-row">
+            <span>TX</span>
+            <div class="bar-track"><div id="txBar" class="bar-fill"></div></div>
+            <span id="txVal" class="num-right">-- dBm</span>
+          </div>
+        </div>
+
+        <div class="stats-row">
+          <div>
+            <div class="stat-label">Min</div>
+            <div id="minVal" class="stat-val">--</div>
+          </div>
+          <div>
+            <div class="stat-label">Průměr</div>
+            <div id="avgVal" class="stat-val">--</div>
+          </div>
+          <div>
+            <div class="stat-label">Max</div>
+            <div id="maxVal" class="stat-val">--</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">
+          <span>Časový průběh RSSI (dBm) &amp; TX CCQ (%)</span>
+          <span id="sampleCount" class="sub">0 vzorků</span>
+        </h2>
+        <div class="chart-box">
+          <canvas id="history"></canvas>
+        </div>
+
+        <div class="metrics-grid">
+          <div>
+            <div class="kv-label">SSID / BSSID</div>
+            <div id="ssidVal" class="kv-val">—</div>
+          </div>
+          <div>
+            <div class="kv-label">Kanál</div>
+            <div id="chanVal" class="kv-val">—</div>
+          </div>
+          <div>
+            <div class="kv-label">TX / RX Rate</div>
+            <div id="rateVal" class="kv-val">—</div>
+          </div>
+          <div>
+            <div class="kv-label">CCQ / Šum</div>
+            <div id="ccqVal" class="kv-val">—</div>
+          </div>
+        </div>
+
+        <div class="measure-section">
+          <h3 id="measureTitle" class="card-title">
+            <span>Seznam měření</span>
+            <span class="measure-actions">
+              <span id="measureCount" class="sub">0 záznamů</span>
+              <button id="exportCsvBtn" class="btn-sm" type="button" disabled>Export CSV</button>
+              <button id="exportJsonBtn" class="btn-sm" type="button" disabled>Export JSON</button>
+            </span>
+          </h3>
+          <div tabindex="0" role="region" aria-labelledby="measureTitle" class="table-wrapper">
+            <table class="measure-table">
+              <thead>
+                <tr>
+                  <th scope="col">Čas</th>
+                  <th scope="col" class="num-right">RSSI</th>
+                  <th scope="col" class="num-right">CH0 / CH1</th>
+                  <th scope="col" class="num-right">SNR</th>
+                  <th scope="col" class="num-right">TX / RX CCQ</th>
+                  <th scope="col" class="num-right">Rate</th>
+                </tr>
+              </thead>
+              <tbody id="measureBody">
+                <tr><td colspan="6" style="color: var(--text-3)">Zatím žádná měření.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">
+        <span>Okolní Wi-Fi sítě (Scan)</span>
+        <span id="scanMeta" class="sub">Klikni na „Skenovat AP“ pro aktuální přehled</span>
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th>SSID</th>
+            <th>BSSID</th>
+            <th>Kanál</th>
+            <th class="num-right">Signál</th>
+            <th class="num-right">SNR</th>
+            <th class="num-right">Šum</th>
+          </tr>
+        </thead>
+        <tbody id="scanBody">
+          <tr><td colspan="6" style="color: var(--text-3)">Zatím neskenováno.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const ARC_LEN = 333;
+    const MAX_POINTS = 80;
+    const MAX_LOG_ROWS = 200;
+    const MAX_EXPORT_ROWS = 50000;
+    let paused = false;
+    let beepOn = false;
+    let timer = null;
+    let currentBssid = "";
+    let selectedIface = "";
+    let history = [];
+    let measurements = [];
+    let lastScan = [];
+    let measureTotal = 0;
+    let audioCtx = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function dbmPct(dbm) {
+      if (dbm == null) return 0;
+      return Math.max(0, Math.min(1, (dbm + 90) / 70));
+    }
+
+    function qualityInfo(dbm) {
+      if (dbm == null) return ["Bez signálu", "#6c7787"];
+      if (dbm >= -50) return ["Výborný", "#34d399"];
+      if (dbm >= -65) return ["Dobrý", "#38bdf8"];
+      if (dbm >= -75) return ["Slabší", "#fbbf24"];
+      return ["Kritický", "#f87171"];
+    }
+
+    function playBeep(dbm) {
+      if (!beepOn || dbm == null) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const pct = dbmPct(dbm);
+        osc.type = "sine";
+        osc.frequency.value = 320 + pct * 680;
+        gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.06);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.065);
+      } catch (_) {}
+    }
+
+    function setBar(barId, valId, dbm) {
+      const pct = Math.round(dbmPct(dbm) * 100);
+      const [, color] = qualityInfo(dbm);
+      $(barId).style.width = `${pct}%`;
+      $(barId).style.background = color;
+      $(valId).textContent = dbm != null ? `${dbm} dBm` : "-- dBm";
+    }
+
+    function drawChart() {
+      const canvas = $("history");
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(300, Math.floor(rect.width));
+      const h = Math.max(180, Math.floor(rect.height));
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const padL = 38, padR = 12, padT = 12, padB = 22;
+      const pw = w - padL - padR;
+      const ph = h - padT - padB;
+
+      // Grid lines (-30, -50, -70, -90)
+      ctx.font = "11px monospace";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      [-30, -50, -70, -90].forEach((lvl) => {
+        const y = padT + (1 - dbmPct(lvl)) * ph;
+        ctx.strokeStyle = "rgba(230, 237, 243, 0.07)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+        ctx.fillStyle = "#6c7787";
+        ctx.fillText(`${lvl}`, padL - 6, y);
+      });
+
+      if (history.length < 2) return;
+
+      // CCQ trace (subtle green)
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      history.forEach((p, idx) => {
+        const x = padL + (idx / (MAX_POINTS - 1)) * pw;
+        const ccq = p.ccq != null ? Math.max(0, Math.min(100, p.ccq)) / 100 : 0;
+        const y = padT + (1 - ccq) * ph;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // RSSI fill + line
+      ctx.beginPath();
+      history.forEach((p, idx) => {
+        const x = padL + (idx / (MAX_POINTS - 1)) * pw;
+        const y = padT + (1 - dbmPct(p.sig)) * ph;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      const lastX = padL + ((history.length - 1) / (MAX_POINTS - 1)) * pw;
+      const lastY = padT + (1 - dbmPct(history[history.length - 1].sig)) * ph;
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function updateUI(d) {
+      $("statusDot").className = "dot live";
+      $("errorBox").classList.remove("show");
+      currentBssid = d.bssid || "";
+      $("connSub").textContent = `${d.host} • ${d.iface} • ${d.status} (RouterOS ${d.routeros_version || "?"})`;
+
+      const sig = d.signal;
+      const [qText, qColor] = qualityInfo(sig);
+      const pct = dbmPct(sig);
+
+      $("gaugeArc").style.strokeDashoffset = String(ARC_LEN * (1 - pct));
+      $("gaugeArc").style.stroke = qColor;
+      $("rssiValue").textContent = sig != null ? `${sig} dBm` : "-- dBm";
+      $("rssiValue").style.color = qColor;
+      $("qualityBadge").textContent = qText;
+      $("qualityBadge").style.color = qColor;
+      $("snrPill").textContent = d.snr != null ? `SNR ${d.snr} dB` : "SNR —";
+
+      setBar("ch0Bar", "ch0Val", d.ch0);
+      setBar("ch1Bar", "ch1Val", d.ch1);
+      setBar("txBar", "txVal", d.tx_signal);
+
+      $("ssidVal").textContent = d.ssid ? `${d.ssid} (${d.bssid})` : "Nepřipojeno";
+      $("chanVal").textContent = d.channel || "—";
+      $("rateVal").textContent = `${(d.tx_rate || "—").split("-")[0]} / ${(d.rx_rate || "—").split("-")[0]}`;
+      $("ccqVal").textContent = `TX ${d.tx_ccq ?? "—"}% • RX ${d.rx_ccq ?? "—"}% • ${d.noise_floor ?? "—"} dBm`;
+
+      if (sig != null) {
+        const now = new Date();
+        history.push({ sig, ccq: d.tx_ccq });
+        if (history.length > MAX_POINTS) history.shift();
+
+        measurements.push({
+          timestamp: now.toISOString(),
+          host: d.host || "",
+          iface: d.iface || "",
+          backend: d.backend || "",
+          status: d.status || "",
+          ssid: d.ssid || "",
+          bssid: d.bssid || "",
+          channel: d.channel || "",
+          signal: sig,
+          ch0: d.ch0,
+          ch1: d.ch1,
+          tx_signal: d.tx_signal,
+          snr: d.snr,
+          noise_floor: d.noise_floor,
+          tx_ccq: d.tx_ccq,
+          rx_ccq: d.rx_ccq,
+          tx_rate: d.tx_rate || "",
+          rx_rate: d.rx_rate || "",
+          p_throughput_mbps: d.p_throughput_mbps,
+        });
+        if (measurements.length > MAX_EXPORT_ROWS) measurements.shift();
+        $("exportCsvBtn").disabled = false;
+        $("exportJsonBtn").disabled = false;
+
+        const vals = history.map((x) => x.sig);
+        const min = Math.min(...vals);
+        const max = Math.max(...vals);
+        const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+        $("minVal").textContent = `${min} dBm`;
+        $("avgVal").textContent = `${avg} dBm`;
+        $("maxVal").textContent = `${max} dBm`;
+        $("sampleCount").textContent = `${history.length} vzorků`;
+
+        const body = $("measureBody");
+        if (measureTotal === 0) body.innerHTML = "";
+        measureTotal += 1;
+        const tr = document.createElement("tr");
+        const thTime = document.createElement("th");
+        thTime.scope = "row";
+        thTime.textContent = now.toLocaleTimeString("cs-CZ", { hour12: false });
+        const tdSig = document.createElement("td");
+        tdSig.className = "num-right";
+        tdSig.style.color = qColor;
+        tdSig.style.fontWeight = "600";
+        tdSig.textContent = `${sig} dBm`;
+        const tdCh = document.createElement("td");
+        tdCh.className = "num-right";
+        tdCh.textContent = `${d.ch0 ?? "—"} / ${d.ch1 ?? "—"}`;
+        const tdSnr = document.createElement("td");
+        tdSnr.className = "num-right";
+        tdSnr.textContent = d.snr != null ? `${d.snr} dB` : "—";
+        const tdCcq = document.createElement("td");
+        tdCcq.className = "num-right";
+        tdCcq.textContent = `${d.tx_ccq ?? "—"} / ${d.rx_ccq ?? "—"}%`;
+        const tdRate = document.createElement("td");
+        tdRate.className = "num-right";
+        tdRate.textContent = `${(d.tx_rate || "—").split("-")[0]} / ${(d.rx_rate || "—").split("-")[0]}`;
+        tr.append(thTime, tdSig, tdCh, tdSnr, tdCcq, tdRate);
+        body.prepend(tr);
+        while (body.children.length > MAX_LOG_ROWS) body.lastElementChild.remove();
+        $("measureCount").textContent = `${measurements.length} záznamů`;
+
+        playBeep(sig);
+      }
+      drawChart();
+    }
+
+    function ifaceQuery() {
+      return selectedIface && selectedIface !== "auto"
+        ? `?iface=${encodeURIComponent(selectedIface)}`
+        : "";
+    }
+
+    async function loadInterfaces() {
+      try {
+        const res = await fetch("/api/interfaces");
+        const json = await res.json();
+        if (!res.ok || !json.ok || !Array.isArray(json.interfaces) || json.interfaces.length === 0) return;
+        const sel = $("ifaceSelect");
+        sel.innerHTML = "";
+        json.interfaces.forEach((it) => {
+          const opt = document.createElement("option");
+          opt.value = it.name;
+          const meta = [it.backend, it.mode].filter(Boolean).join("/");
+          opt.textContent = meta ? `${it.name} (${meta})` : it.name;
+          if (json.active && it.name === json.active) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        selectedIface = sel.value;
+        sel.hidden = false;
+        $("ifaceLabel").hidden = false;
+      } catch (_) {}
+    }
+
+    function csvCell(val, isNumeric = false) {
+      if (val == null) return "";
+      let s = String(val);
+      if (!isNumeric && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    }
+
+    function downloadFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function exportStamp() {
+      return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    }
+
+    function exportCsv() {
+      if (measurements.length === 0) return;
+      const cols = [
+        ["timestamp", false],
+        ["host", false],
+        ["iface", false],
+        ["backend", false],
+        ["status", false],
+        ["ssid", false],
+        ["bssid", false],
+        ["channel", false],
+        ["signal", true],
+        ["ch0", true],
+        ["ch1", true],
+        ["tx_signal", true],
+        ["snr", true],
+        ["noise_floor", true],
+        ["tx_ccq", true],
+        ["rx_ccq", true],
+        ["tx_rate", false],
+        ["rx_rate", false],
+        ["p_throughput_mbps", true],
+      ];
+      const header = cols.map(([k]) => k).join(",");
+      const lines = measurements.map((row) =>
+        cols.map(([k, num]) => csvCell(row[k], num)).join(",")
+      );
+      downloadFile(`mikrotik-signal-${exportStamp()}.csv`, [header, ...lines].join("\r\n") + "\r\n", "text/csv;charset=utf-8");
+    }
+
+    function exportJson() {
+      if (measurements.length === 0) return;
+      const sigs = measurements.map((m) => m.signal).filter((v) => v != null);
+      const payload = {
+        exported_at: new Date().toISOString(),
+        summary: {
+          count: measurements.length,
+          min_dbm: sigs.length ? Math.min(...sigs) : null,
+          avg_dbm: sigs.length ? Math.round((sigs.reduce((a, b) => a + b, 0) / sigs.length) * 10) / 10 : null,
+          max_dbm: sigs.length ? Math.max(...sigs) : null,
+        },
+        measurements,
+        last_scan: lastScan,
+      };
+      downloadFile(`mikrotik-signal-${exportStamp()}.json`, JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+    }
+
+    async function poll() {
+      if (paused) return;
+      try {
+        const res = await fetch(`/api/signal${ifaceQuery()}`);
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+        updateUI(json.data);
+      } catch (err) {
+        $("statusDot").className = "dot err";
+        $("errorBox").textContent = `Chyba čtení z MikroTiku: ${err.message}`;
+        $("errorBox").classList.add("show");
+      }
+    }
+
+    function restartTimer() {
+      if (timer) clearInterval(timer);
+      const ms = Number($("rateSelect").value) || 500;
+      timer = setInterval(poll, ms);
+    }
+
+    $("ifaceSelect").addEventListener("change", () => {
+      selectedIface = $("ifaceSelect").value;
+      poll();
+    });
+    $("rateSelect").addEventListener("change", restartTimer);
+    $("exportCsvBtn").addEventListener("click", exportCsv);
+    $("exportJsonBtn").addEventListener("click", exportJson);
+    $("pauseBtn").addEventListener("click", () => {
+      paused = !paused;
+      $("pauseBtn").textContent = paused ? "Pokračovat" : "Pauza";
+      $("pauseBtn").setAttribute("aria-pressed", String(paused));
+      $("pauseBtn").classList.toggle("active", paused);
+      if (!paused) poll();
+    });
+    $("beepBtn").addEventListener("click", () => {
+      beepOn = !beepOn;
+      $("beepBtn").textContent = beepOn ? "Zvuk: Zap" : "Zvuk: Vyp";
+      $("beepBtn").setAttribute("aria-pressed", String(beepOn));
+      $("beepBtn").classList.toggle("active", beepOn);
+    });
+    $("resetBtn").addEventListener("click", () => {
+      history = [];
+      measurements = [];
+      measureTotal = 0;
+      $("minVal").textContent = "--";
+      $("avgVal").textContent = "--";
+      $("maxVal").textContent = "--";
+      $("sampleCount").textContent = "0 vzorků";
+      $("measureCount").textContent = "0 záznamů";
+      $("exportCsvBtn").disabled = true;
+      $("exportJsonBtn").disabled = true;
+      $("measureBody").innerHTML = '<tr><td colspan="6" style="color: var(--text-3)">Zatím žádná měření.</td></tr>';
+      drawChart();
+    });
+    $("scanBtn").addEventListener("click", async () => {
+      const btn = $("scanBtn");
+      btn.disabled = true;
+      btn.textContent = "Skenuji…";
+      try {
+        const res = await fetch(`/api/scan${ifaceQuery()}`, { method: "POST" });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+        lastScan = json.aps || [];
+        const body = $("scanBody");
+        body.innerHTML = "";
+        lastScan.forEach((ap) => {
+          const tr = document.createElement("tr");
+          if (ap.bssid && ap.bssid === currentBssid) tr.className = "connected-ap";
+          const [, color] = qualityInfo(ap.sig);
+          tr.innerHTML = `
+            <td></td>
+            <td></td>
+            <td></td>
+            <td class="num-right" style="color:${color};font-weight:600"></td>
+            <td class="num-right"></td>
+            <td class="num-right"></td>
+          `;
+          tr.children[0].textContent = ap.bssid === currentBssid ? `${ap.ssid} (připojeno)` : ap.ssid;
+          tr.children[1].textContent = ap.bssid;
+          tr.children[2].textContent = ap.channel;
+          tr.children[3].textContent = ap.sig != null ? `${ap.sig} dBm` : "—";
+          tr.children[4].textContent = ap.snr != null ? `${ap.snr} dB` : "—";
+          tr.children[5].textContent = ap.nf != null ? `${ap.nf} dBm` : "—";
+          body.appendChild(tr);
+        });
+        $("scanMeta").textContent = `Nalezeno ${json.aps.length} AP (${new Date().toLocaleTimeString("cs-CZ")})`;
+      } catch (err) {
+        $("errorBox").textContent = `Chyba skenu: ${err.message}`;
+        $("errorBox").classList.add("show");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Skenovat AP";
+      }
+    });
+
+    window.addEventListener("resize", drawChart);
+    loadInterfaces();
+    poll();
+    restartTimer();
+  </script>
+</body>
+</html>
