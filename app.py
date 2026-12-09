@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = BASE_DIR / "config.json"
 IFACE_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,64}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
+MAX_CONFIG_BODY = 8192
 
 
 def encode_len(length: int) -> bytes:
@@ -240,6 +242,27 @@ def _validate_iface_name(name: str) -> str:
     return name
 
 
+def _validate_host(host: str) -> str:
+    cleaned = host.strip()
+    if not cleaned or not HOST_RE.match(cleaned):
+        raise ValueError("Neplatná adresa MikroTiku (host/IP)")
+    return cleaned
+
+
+def save_config(path: Path, cfg: dict[str, Any]) -> None:
+    """Write config JSON with owner-only permissions (0600)."""
+    payload = (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 class RouterOSClient:
     """Thread-safe persistent RouterOS binary API client (wireless + wifi stacks)."""
 
@@ -267,6 +290,70 @@ class RouterOSClient:
         self._lock = threading.Lock()
         self._sock: socket.socket | None = None
         self._iface_backends: dict[str, str] = {}
+
+    def public_config(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "configured": bool(self.host),
+                "host": self.host,
+                "api_port": self.port,
+                "user": self.user,
+                "has_password": bool(self.password),
+                "iface": self.iface,
+                "backend": self.backend,
+                "tls": self.tls,
+                "tls_verify": self.tls_verify,
+                "timeout": self.timeout,
+            }
+
+    def configure(
+        self,
+        *,
+        host: str,
+        port: int,
+        user: str,
+        password: str | None = None,
+        clear_password: bool = False,
+        iface: str = "auto",
+        backend: str = "auto",
+        tls: bool = False,
+        tls_verify: bool = True,
+    ) -> dict[str, Any]:
+        clean_host = _validate_host(host)
+        if not (1 <= int(port) <= 65535):
+            raise ValueError("API port musí být v rozsahu 1–65535")
+        clean_iface = "auto" if not iface or iface.strip() == "auto" else _validate_iface_name(iface.strip())
+        if backend not in ("auto", "wireless", "wifi"):
+            raise ValueError("Backend musí být auto, wireless nebo wifi")
+        clean_user = (user or "").strip()
+        if not clean_user:
+            raise ValueError("Uživatelské jméno nesmí být prázdné")
+
+        with self._lock:
+            self._close()
+            self.host = clean_host
+            self.port = int(port)
+            self.user = clean_user
+            if clear_password:
+                self.password = ""
+            elif password is not None:
+                self.password = password
+            self.iface = clean_iface
+            self.backend = backend
+            self.tls = bool(tls)
+            self.tls_verify = bool(tls_verify)
+            self._iface_backends.clear()
+            return {
+                "host": self.host,
+                "api_port": self.port,
+                "user": self.user,
+                "password": self.password,
+                "iface": self.iface,
+                "backend": self.backend,
+                "tls": self.tls,
+                "tls_verify": self.tls_verify,
+                "timeout": self.timeout,
+            }
 
     def _close(self) -> None:
         if self._sock is not None:
@@ -447,8 +534,10 @@ class RouterOSClient:
         return []
 
 
-def make_handler(client: RouterOSClient, scan_duration: int = 2):
+def make_handler(client: RouterOSClient, scan_duration: int = 2, config_path: Path | None = None):
     html_bytes = (BASE_DIR / "index.html").read_bytes()
+    state = {"scan_duration": max(1, min(10, int(scan_duration)))}
+    save_target = config_path or DEFAULT_CONFIG_PATH
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -471,6 +560,30 @@ def make_handler(client: RouterOSClient, scan_duration: int = 2):
         def _send_json(self, code: int, payload: dict[str, Any]) -> None:
             self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
 
+        def _check_origin(self) -> bool:
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            parsed_origin = urlparse(origin)
+            host_hdr = (self.headers.get("Host") or "").lower()
+            origin_host = (parsed_origin.netloc or "").lower()
+            if origin_host and host_hdr and origin_host == host_hdr:
+                return True
+            return parsed_origin.hostname in ("127.0.0.1", "localhost", "::1")
+
+        def _read_json_body(self) -> dict[str, Any]:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError as exc:
+                raise ValueError("Neplatný Content-Length") from exc
+            if length <= 0 or length > MAX_CONFIG_BODY:
+                raise ValueError("Neplatná velikost požadavku")
+            raw = self.rfile.read(length)
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("JSON tělo musí být objekt")
+            return data
+
         def _query_iface(self, parsed_qs: dict[str, list[str]]) -> str | None:
             vals = parsed_qs.get("iface")
             if not vals or not vals[0]:
@@ -484,16 +597,33 @@ def make_handler(client: RouterOSClient, scan_duration: int = 2):
                 self._send(200, html_bytes, "text/html; charset=utf-8")
                 return
             if parsed.path == "/api/health":
-                self._send_json(200, {"ok": True, "host": client.host, "iface": client.iface, "tls": client.tls})
+                self._send_json(200, {
+                    "ok": True,
+                    "configured": bool(client.host),
+                    "host": client.host,
+                    "iface": client.iface,
+                    "tls": client.tls,
+                })
+                return
+            if parsed.path == "/api/config":
+                cfg = client.public_config()
+                cfg["scan_duration"] = state["scan_duration"]
+                self._send_json(200, {"ok": True, "config": cfg})
                 return
             if parsed.path == "/api/interfaces":
+                if not client.host:
+                    self._send_json(200, {"ok": True, "configured": False, "interfaces": [], "active": client.iface})
+                    return
                 try:
                     ifaces = client.list_interfaces()
-                    self._send_json(200, {"ok": True, "interfaces": ifaces, "active": client.iface})
+                    self._send_json(200, {"ok": True, "configured": True, "interfaces": ifaces, "active": client.iface})
                 except Exception as exc:
                     self._send_json(502, {"ok": False, "error": str(exc)})
                 return
             if parsed.path == "/api/signal":
+                if not client.host:
+                    self._send_json(400, {"ok": False, "unconfigured": True, "ts": time.time(), "error": "Není nastavena adresa MikroTiku"})
+                    return
                 try:
                     req_iface = self._query_iface(qs)
                     data = client.get_signal(requested_iface=req_iface)
@@ -506,12 +636,49 @@ def make_handler(client: RouterOSClient, scan_duration: int = 2):
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:
+            if not self._check_origin():
+                self._send_json(403, {"ok": False, "error": "Forbidden origin"})
+                return
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
+            if parsed.path == "/api/config":
+                try:
+                    body = self._read_json_body()
+                    tls = _to_bool(body.get("tls", False))
+                    port_raw = body.get("api_port", 8729 if tls else 8728)
+                    full_cfg = client.configure(
+                        host=str(body.get("host", "")),
+                        port=int(port_raw),
+                        user=str(body.get("user", "admin")),
+                        password=body["password"] if "password" in body and body["password"] is not None else None,
+                        clear_password=_to_bool(body.get("clear_password", False)),
+                        iface=str(body.get("iface", "auto")),
+                        backend=str(body.get("backend", "auto")),
+                        tls=tls,
+                        tls_verify=_to_bool(body.get("tls_verify", True), default=True),
+                    )
+                    if "scan_duration" in body and body["scan_duration"] is not None:
+                        state["scan_duration"] = max(1, min(10, int(body["scan_duration"])))
+                    full_cfg["scan_duration"] = state["scan_duration"]
+                    saved = False
+                    if _to_bool(body.get("save", False)):
+                        save_config(save_target, full_cfg)
+                        saved = True
+                    pub = client.public_config()
+                    pub["scan_duration"] = state["scan_duration"]
+                    self._send_json(200, {"ok": True, "saved": saved, "config": pub})
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
             if parsed.path == "/api/scan":
+                if not client.host:
+                    self._send_json(400, {"ok": False, "unconfigured": True, "ts": time.time(), "error": "Není nastavena adresa MikroTiku"})
+                    return
                 try:
                     req_iface = self._query_iface(qs)
-                    aps = client.scan(duration=scan_duration, requested_iface=req_iface)
+                    aps = client.scan(duration=state["scan_duration"], requested_iface=req_iface)
                     self._send_json(200, {"ok": True, "ts": time.time(), "aps": aps})
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "ts": time.time(), "error": str(exc)})
@@ -560,14 +727,6 @@ def main(argv: list[str] | None = None) -> None:
     defaults = load_config(cfg_path)
     args = build_arg_parser(defaults).parse_args(argv)
 
-    if not args.host:
-        print(
-            "Chybí adresa MikroTiku (--host / MT_HOST / config.json). "
-            "Zkopíruj config.example.json -> config.json nebo spusť: python3 app.py --host 192.168.88.1",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-
     api_port = args.api_port
     if args.tls and "--api-port" not in (argv or sys.argv[1:]) and "MT_API_PORT" not in os.environ and not defaults["tls"]:
         api_port = 8729
@@ -583,11 +742,14 @@ def main(argv: list[str] | None = None) -> None:
         tls_verify=not args.tls_insecure,
         timeout=args.timeout,
     )
-    server = ThreadingHTTPServer((args.http_host, args.http_port), make_handler(client, args.scan_duration))
+    server = ThreadingHTTPServer(
+        (args.http_host, args.http_port),
+        make_handler(client, args.scan_duration, config_path=cfg_path or DEFAULT_CONFIG_PATH),
+    )
     scheme = "api-ssl" if args.tls else "api"
+    target_info = f"{scheme}://{args.host}:{api_port} iface={args.iface} backend={args.backend}" if args.host else "unconfigured (set in UI)"
     print(
-        f"MikroTik Signal Meter running on http://{args.http_host}:{args.http_port} "
-        f"(target {scheme}://{args.host}:{api_port} iface={args.iface} backend={args.backend})",
+        f"MikroTik Signal Meter running on http://{args.http_host}:{args.http_port} ({target_info})",
         flush=True,
     )
     try:

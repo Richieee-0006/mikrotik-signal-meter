@@ -310,6 +310,121 @@
       gap: 8px;
     }
 
+    dialog.config-dialog {
+      width: min(480px, calc(100vw - 32px));
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+
+    dialog.config-dialog::backdrop {
+      background: rgba(8, 10, 14, 0.72);
+    }
+
+    .dialog-body {
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .dialog-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .dialog-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      gap: 12px;
+    }
+
+    .form-grid.two-col {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    @media (max-width: 480px) {
+      .form-grid, .form-grid.two-col { grid-template-columns: 1fr; }
+    }
+
+    .field {
+      display: grid;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 12px;
+      color: var(--text-2);
+    }
+
+    .field input, .field select {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-raised);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    .field input:focus-visible, .field select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .checks {
+      display: grid;
+      gap: 8px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-2);
+      cursor: pointer;
+    }
+
+    .check-row input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      margin: 0;
+    }
+
+    .dialog-err {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(248, 113, 113, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca;
+      font-size: 12px;
+    }
+
+    .dialog-err.show { display: block; }
+
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
     button.btn-sm {
       height: 28px;
       padding: 0 10px;
@@ -457,6 +572,7 @@
         <button id="beepBtn" type="button" aria-pressed="false">Zvuk: Vyp</button>
         <button id="pauseBtn" type="button" aria-pressed="false">Pauza</button>
         <button id="resetBtn" type="button">Vynulovat</button>
+        <button id="configBtn" type="button">Nastavení</button>
         <button id="scanBtn" class="primary" type="button">Skenovat AP</button>
       </div>
     </header>
@@ -594,12 +710,86 @@
     </section>
   </main>
 
+  <dialog id="configDialog" class="config-dialog" aria-labelledby="configDialogTitle">
+    <form id="configForm" class="dialog-body">
+      <div class="dialog-head">
+        <h2 id="configDialogTitle">Připojení k MikroTiku</h2>
+        <span class="sub">RouterOS API</span>
+      </div>
+
+      <div id="configErr" class="dialog-err" role="alert"></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="cfgHost">Host / IP</label>
+          <input id="cfgHost" name="host" type="text" placeholder="192.168.88.1" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="cfgPort">API Port</label>
+          <input id="cfgPort" name="api_port" type="number" min="1" max="65535" value="8728" required>
+        </div>
+      </div>
+
+      <div class="form-grid two-col">
+        <div class="field">
+          <label for="cfgUser">Uživatel</label>
+          <input id="cfgUser" name="user" type="text" value="admin" required autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="cfgPass">Heslo</label>
+          <input id="cfgPass" name="password" type="password" placeholder="Volitelné (může být prázdné)" autocomplete="current-password">
+        </div>
+      </div>
+
+      <div class="form-grid two-col">
+        <div class="field">
+          <label for="cfgIface">Rozhraní</label>
+          <input id="cfgIface" name="iface" type="text" value="auto" placeholder="auto / wlan1 / wifi1">
+        </div>
+        <div class="field">
+          <label for="cfgBackend">RouterOS stack</label>
+          <select id="cfgBackend" name="backend">
+            <option value="auto">auto (wireless + wifi)</option>
+            <option value="wireless">wireless (v6 / legacy)</option>
+            <option value="wifi">wifi (v7 / wifiwave2)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="checks">
+        <label class="check-row" id="cfgClearPassRow" hidden>
+          <input id="cfgClearPass" type="checkbox">
+          <span>Vymazat uložené heslo (připojit bez hesla)</span>
+        </label>
+        <label class="check-row">
+          <input id="cfgTls" type="checkbox">
+          <span>Použít TLS (api-ssl, port 8729)</span>
+        </label>
+        <label class="check-row" id="cfgTlsInsecureRow" hidden>
+          <input id="cfgTlsInsecure" type="checkbox">
+          <span>Přeskočit ověření TLS certifikátu (self-signed)</span>
+        </label>
+        <label class="check-row">
+          <input id="cfgSave" type="checkbox">
+          <span>Uložit do lokálního config.json</span>
+        </label>
+      </div>
+
+      <div class="dialog-actions">
+        <button id="cfgCancelBtn" type="button">Zrušit</button>
+        <button id="cfgSubmitBtn" class="primary" type="submit">Připojit</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     const ARC_LEN = 333;
     const MAX_POINTS = 80;
     const MAX_LOG_ROWS = 200;
     const MAX_EXPORT_ROWS = 50000;
     let paused = false;
+    let configured = false;
+    let currentConfigHasPass = false;
     let beepOn = false;
     let timer = null;
     let currentBssid = "";
@@ -918,11 +1108,45 @@
       downloadFile(`mikrotik-signal-${exportStamp()}.json`, JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
     }
 
+    async function loadConfig(openIfMissing = false) {
+      try {
+        const res = await fetch("/api/config");
+        const json = await res.json();
+        if (!res.ok || !json.ok || !json.config) return;
+        const c = json.config;
+        configured = Boolean(c.configured);
+        currentConfigHasPass = Boolean(c.has_password);
+        $("cfgHost").value = c.host || "";
+        $("cfgPort").value = c.api_port || (c.tls ? 8729 : 8728);
+        $("cfgUser").value = c.user || "admin";
+        $("cfgPass").value = "";
+        $("cfgPass").placeholder = currentConfigHasPass ? "(ponechat stávající)" : "Volitelné (může být prázdné)";
+        $("cfgClearPass").checked = false;
+        $("cfgClearPassRow").hidden = !currentConfigHasPass;
+        $("cfgIface").value = c.iface || "auto";
+        $("cfgBackend").value = c.backend || "auto";
+        $("cfgTls").checked = Boolean(c.tls);
+        $("cfgTlsInsecure").checked = !c.tls_verify;
+        $("cfgTlsInsecureRow").hidden = !c.tls;
+        $("cfgSave").checked = false;
+        if (!configured) {
+          $("connSub").textContent = "Nenastaveno — zadej připojení v Nastavení";
+          if (openIfMissing && !$("configDialog").open) $("configDialog").showModal();
+        }
+      } catch (_) {}
+    }
+
     async function poll() {
-      if (paused) return;
+      if (paused || !configured) return;
       try {
         const res = await fetch(`/api/signal${ifaceQuery()}`);
         const json = await res.json();
+        if (json.unconfigured) {
+          configured = false;
+          $("statusDot").className = "dot";
+          $("connSub").textContent = "Nenastaveno — zadej připojení v Nastavení";
+          return;
+        }
         if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
         updateUI(json.data);
       } catch (err) {
@@ -938,6 +1162,67 @@
       timer = setInterval(poll, ms);
     }
 
+    $("configBtn").addEventListener("click", async () => {
+      $("configErr").classList.remove("show");
+      await loadConfig(false);
+      $("configDialog").showModal();
+    });
+    $("cfgCancelBtn").addEventListener("click", () => $("configDialog").close());
+    $("cfgTls").addEventListener("change", () => {
+      const tlsOn = $("cfgTls").checked;
+      $("cfgTlsInsecureRow").hidden = !tlsOn;
+      const curPort = Number($("cfgPort").value);
+      if (tlsOn && curPort === 8728) $("cfgPort").value = "8729";
+      if (!tlsOn && curPort === 8729) $("cfgPort").value = "8728";
+    });
+    $("configForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = $("configErr");
+      const btn = $("cfgSubmitBtn");
+      errBox.classList.remove("show");
+      btn.disabled = true;
+      btn.textContent = "Ukládám…";
+      try {
+        const passVal = $("cfgPass").value;
+        const clearPass = $("cfgClearPass").checked;
+        const payload = {
+          host: $("cfgHost").value.trim(),
+          api_port: Number($("cfgPort").value),
+          user: $("cfgUser").value.trim(),
+          iface: $("cfgIface").value.trim() || "auto",
+          backend: $("cfgBackend").value,
+          tls: $("cfgTls").checked,
+          tls_verify: !$("cfgTlsInsecure").checked,
+          save: $("cfgSave").checked,
+        };
+        if (clearPass) {
+          payload.clear_password = true;
+        } else if (passVal !== "" || !currentConfigHasPass) {
+          payload.password = passVal;
+        }
+        const res = await fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+        configured = Boolean(json.config?.configured);
+        currentConfigHasPass = Boolean(json.config?.has_password);
+        selectedIface = json.config?.iface === "auto" ? "" : (json.config?.iface || "");
+        $("configDialog").close();
+        $("errorBox").classList.remove("show");
+        $("connSub").textContent = "Připojuji k MikroTiku…";
+        await loadInterfaces();
+        await poll();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add("show");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Připojit";
+      }
+    });
     $("ifaceSelect").addEventListener("change", () => {
       selectedIface = $("ifaceSelect").value;
       poll();
@@ -1014,9 +1299,14 @@
     });
 
     window.addEventListener("resize", drawChart);
-    loadInterfaces();
-    poll();
-    restartTimer();
+    (async () => {
+      await loadConfig(true);
+      if (configured) {
+        await loadInterfaces();
+        await poll();
+      }
+      restartTimer();
+    })();
   </script>
 </body>
 </html>
